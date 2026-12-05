@@ -107,7 +107,11 @@ private fun App(act: MainActivity) {
         com.dvlvnt.telsiz.svc.Chat.visible = chatVisible
         if (chatVisible) com.dvlvnt.telsiz.svc.Chat.markSeen()
     }
-    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize().background(K.bg).systemBarsPadding()) {
+    // Klavye açılınca: üst bar yerinde kalır, alt sekmeler gizlenir, içerik klavyenin üstünde biter
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    val ime = WindowInsets.isImeVisible
+    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize().background(K.bg).statusBarsPadding()
+        .then(if (ime) androidx.compose.ui.Modifier.imePadding() else androidx.compose.ui.Modifier.navigationBarsPadding())) {
     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
     if (tab == "msg") ChatScreen(s, chat) else RadioScreen(s, problem,
         onFix = {
@@ -119,7 +123,7 @@ private fun App(act: MainActivity) {
         onRetry = { problem = Radio.problem(act); Radio.retryAll() },
         onSettings = { settings = true }, onPower = ::power)
     }
-    TabBar(tab, chat.msgs.count { !it.mine && !it.seen }) { act.startTab.value = it }
+    if (!ime) TabBar(tab, chat.msgs.count { !it.mine && !it.seen }) { act.startTab.value = it }
     }
     s.pending?.let { p -> PairDialog(p.name, p.code) { Radio.answer(it) } }
     if (settings) SettingsDialog(name, beeps, volKey,

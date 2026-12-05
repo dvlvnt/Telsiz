@@ -65,9 +65,14 @@ fun ChatScreen(r: RadioState, c: ChatState) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     val typers = c.typing.filter { now - it.value < 5000 }.keys
+    val draftLen = typers.sumOf { c.drafts[it]?.length ?: 0 }
+    LaunchedEffect(typers.size, draftLen / 40) { if (list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0) }
+    // klavye açılınca son mesaja in
+    val imeUp = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    LaunchedEffect(imeUp) { if (imeUp && c.msgs.isNotEmpty()) list.scrollToItem(0) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(Chat::sendPhoto) }
 
-    Column(Modifier.fillMaxSize().background(K.bg).imePadding()) {
+    Column(Modifier.fillMaxSize().background(K.bg)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 H("Mesaj", 28.sp)
