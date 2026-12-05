@@ -67,65 +67,65 @@ fun ChatScreen(r: RadioState, c: ChatState) {
     val typers = c.typing.filter { now - it.value < 5000 }.keys
     val draftLen = typers.sumOf { c.drafts[it]?.length ?: 0 }
     LaunchedEffect(typers.size, draftLen / 40) { if (list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0) }
-    // klavye açılınca son mesaja in
     val imeUp = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
     LaunchedEffect(imeUp) { if (imeUp && c.msgs.isNotEmpty()) list.scrollToItem(0) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(Chat::sendPhoto) }
 
+    // gün ayırıcıları ve ardışık mesaj grupları için ters sıralı liste
+    val rows = remember(c.msgs) { buildRows(c.msgs) }
+
     Column(Modifier.fillMaxSize().background(K.bg)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                H("Mesaj", 28.sp)
-                T(if (r.peers.isEmpty()) "Kimse bağlı değil · mesajlar bağlanınca gider" else r.peers.joinToString(", ") { it.name }, 13.sp,
-                    if (r.peers.isEmpty()) K.sub else K.green, maxLines = 1)
-            }
-            Row(
-                Modifier.clip(RoundedCornerShape(20.dp)).background(if (live) K.orange.copy(alpha = 0.18f) else K.body).clickable {
-                    live = !live; Chat.setLiveTyping(ctx, live)
-                }.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(if (live) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, null, tint = if (live) K.orange else K.sub, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                T("Canlı yazma", 13.sp, if (live) K.orange else K.sub, FontWeight.SemiBold)
-            }
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // canlı taslaklar ve yazıyor
-            typers.forEach { who ->
-                item(key = "typing-$who") {
-                    val d = c.drafts[who]
-                    if (!d.isNullOrEmpty()) LiveDraft(who, d) else Typing(who)
+        ChatTopBar(r, typers, live) { live = !live; Chat.setLiveTyping(ctx, live) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true,
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
+                typers.forEach { who ->
+                    item(key = "typing-$who") {
+                        Box(Modifier.padding(top = 6.dp)) {
+                            val d = c.drafts[who]
+                            if (!d.isNullOrEmpty()) LiveDraft(who, d) else Typing(who)
+                        }
+                    }
+                }
+                items(rows, key = { it.key }) { row ->
+                    when (row) {
+                        is ChatRow.Day -> DayChip(row.label)
+                        is ChatRow.Item -> Box(Modifier.padding(top = if (row.groupStart) 10.dp else 2.dp)) {
+                            Bubble(row.m, r.peers.size > 1 && row.groupStart, row.groupEnd, player, onPhoto = { viewer = it }, onLong = { menu = row.m })
+                        }
+                    }
                 }
             }
-            items(c.msgs.asReversed(), key = { it.id }) { m ->
-                Bubble(m, r.peers.size > 1, player, onPhoto = { viewer = it }, onLong = { menu = m })
-            }
-            if (c.msgs.isEmpty()) item {
-                T("Henüz mesaj yok. Mesajlar sadece bu telefonlarda saklanır, internete gitmez.", 14.sp, K.dim,
-                    modifier = Modifier.fillMaxWidth().padding(24.dp), lh = 20.sp)
+            if (c.msgs.isEmpty() && typers.isEmpty()) EmptyChat(Modifier.align(Alignment.Center))
+        }
+        androidx.compose.animation.AnimatedVisibility(live) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Visibility, null, tint = K.orange, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                T("Canlı yazma açık: yazdıkların anında görünüyor", 12.sp, K.orange, FontWeight.Medium)
             }
         }
-        if (live) T("Canlı yazma açık: yazdıkların karşı tarafta harf harf görünüyor", 12.sp, K.orange,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp))
         // yazma çubuğu
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-            IconBtn(Icons.Rounded.Image, "Fotoğraf gönder", K.sub) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(K.body2).padding(horizontal = 16.dp, vertical = 12.dp),
-                contentAlignment = Alignment.CenterStart) {
-                if (text.isEmpty()) T("Mesaj yaz", 16.sp, K.dim)
-                BasicTextField(text, { v ->
-                    text = v
-                    if (v.isNotEmpty()) Chat.typing(true) else Chat.typing(false)
-                    Chat.draft(v)
-                }, textStyle = TextStyle(color = K.text, fontSize = 16.sp, fontFamily = Body), cursorBrush = SolidColor(K.orange),
-                    maxLines = 5, modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(26.dp)).background(K.body2).padding(start = 4.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconBtn(Icons.Rounded.AddPhotoAlternate, "Fotoğraf gönder", K.sub) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                Box(Modifier.weight(1f).padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+                    if (text.isEmpty()) T("Mesaj", 16.sp, K.dim)
+                    BasicTextField(text, { v ->
+                        text = v
+                        Chat.typing(v.isNotEmpty())
+                        Chat.draft(v)
+                    }, textStyle = TextStyle(color = K.text, fontSize = 16.sp, fontFamily = Body, lineHeight = 22.sp), cursorBrush = SolidColor(K.orange),
+                        maxLines = 5, modifier = Modifier.fillMaxWidth())
+                }
             }
-            Spacer(Modifier.width(6.dp))
-            if (text.isNotBlank()) Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(K.orange).clickable { Chat.sendText(text); text = "" },
-                contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Rounded.Send, "Gönder", tint = K.bg) }
-            else VoiceButton()
+            Spacer(Modifier.width(8.dp))
+            androidx.compose.animation.Crossfade(text.isNotBlank(), label = "send") { canSend ->
+                if (canSend) Box(Modifier.size(52.dp).clip(RoundedCornerShape(50)).background(K.orange).clickable { Chat.sendText(text); text = "" },
+                    contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Rounded.Send, "Gönder", tint = K.bg) }
+                else VoiceButton()
+            }
         }
     }
     viewer?.let { f -> PhotoViewer(Chat.file(f)) { viewer = null } }
@@ -175,18 +175,18 @@ private fun MenuItem(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: Msg, group: Boolean, player: VoicePlayer, onPhoto: (String) -> Unit, onLong: () -> Unit) {
+private fun Bubble(m: Msg, showName: Boolean, tail: Boolean, player: VoicePlayer, onPhoto: (String) -> Unit, onLong: () -> Unit) {
     val time = remember(m.ts) { SimpleDateFormat("HH:mm", Locale("tr")).format(Date(m.ts)) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start) {
         Column(
             Modifier.widthIn(max = 290.dp)
-                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (m.mine) 18.dp else 4.dp, bottomEnd = if (m.mine) 4.dp else 18.dp))
+                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (m.mine || !tail) 18.dp else 4.dp, bottomEnd = if (m.mine && tail) 4.dp else 18.dp))
                 .background(if (m.kind == "deleted") K.body else if (m.mine) K.orange else K.body2)
                 .combinedClickable(onClick = { if (m.kind == "photo") m.file?.let(onPhoto) }, onLongClick = onLong)
                 .padding(if (m.kind == "photo") 4.dp else 12.dp),
         ) {
             val fg = if (m.mine && m.kind != "deleted") K.bg else K.text
-            if (!m.mine && group) T(m.from, 12.sp, K.orange, FontWeight.SemiBold, modifier = Modifier.padding(horizontal = if (m.kind == "photo") 8.dp else 0.dp))
+            if (!m.mine && showName) T(m.from, 12.sp, K.orange, FontWeight.SemiBold, modifier = Modifier.padding(horizontal = if (m.kind == "photo") 8.dp else 0.dp))
             when (m.kind) {
                 "deleted" -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Block, null, tint = fg.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
@@ -349,6 +349,79 @@ private fun Popup(sec: Int) {
             Icon(Icons.Rounded.Mic, null, tint = K.text, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             H("Kaydediliyor %d:%02d · bırakınca gider".format(sec / 60, sec % 60), 16.sp)
+        }
+    }
+}
+
+
+/** Liste satırları: mesaj ya da gün ayırıcı. Ters sıralı (en yeni başta). */
+private sealed interface ChatRow {
+    val key: String
+    data class Day(val label: String, override val key: String) : ChatRow
+    data class Item(val m: Msg, val groupStart: Boolean, val groupEnd: Boolean) : ChatRow { override val key get() = m.id }
+}
+
+private fun dayLabel(ts: Long): String {
+    val c = Calendar.getInstance(); val t = Calendar.getInstance().apply { timeInMillis = ts }
+    fun same(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    if (same(c, t)) return "Bugün"
+    c.add(Calendar.DAY_OF_YEAR, -1); if (same(c, t)) return "Dün"
+    return SimpleDateFormat("d MMMM EEEE", Locale("tr")).format(Date(ts))
+}
+
+private fun buildRows(msgs: List<Msg>): List<ChatRow> {
+    val out = ArrayList<ChatRow>()
+    for (i in msgs.indices) {
+        val m = msgs[i]; val prev = msgs.getOrNull(i - 1); val next = msgs.getOrNull(i + 1)
+        val newDay = prev == null || dayLabel(prev.ts) != dayLabel(m.ts)
+        if (newDay) out += ChatRow.Day(dayLabel(m.ts), "day-" + m.id)
+        fun same(a: Msg?, b: Msg) = a != null && a.mine == b.mine && a.from == b.from && kotlin.math.abs(a.ts - b.ts) < 3 * 60_000 && dayLabel(a.ts) == dayLabel(b.ts)
+        out += ChatRow.Item(m, groupStart = newDay || !same(prev, m), groupEnd = !same(next, m))
+    }
+    return out.asReversed()
+}
+
+@Composable
+private fun DayChip(label: String) = Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+    T(label, 12.sp, K.sub, FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(K.body).padding(horizontal = 12.dp, vertical = 5.dp))
+}
+
+@Composable
+private fun EmptyChat(modifier: Modifier) = Column(modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(Modifier.size(64.dp).clip(RoundedCornerShape(50)).background(K.body), contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Lock, null, tint = K.orange, modifier = Modifier.size(28.dp))
+    }
+    Spacer(Modifier.height(14.dp))
+    H("Sohbet burada başlar", 20.sp)
+    Spacer(Modifier.height(6.dp))
+    T("Mesajlar internete çıkmaz, sadece bu telefonlarda saklanır.", 14.sp, K.sub, lh = 20.sp,
+        modifier = Modifier.widthIn(max = 260.dp))
+}
+
+/** Üst bar: kişi(ler), durum satırı (yazıyor / bağlı / bekliyor), canlı yazma düğmesi */
+@Composable
+private fun ChatTopBar(r: RadioState, typers: Set<String>, live: Boolean, onLive: () -> Unit) {
+    val title = when (r.peers.size) { 0 -> "Mesajlar"; 1 -> r.peers[0].name; else -> "Grup · ${r.peers.size} kişi" }
+    val (sub, col) = when {
+        typers.isNotEmpty() -> (if (r.peers.size > 1) typers.joinToString(", ") + " yazıyor…" else "yazıyor…") to K.green
+        r.peers.isNotEmpty() -> (if (r.peers.size > 1) r.peers.joinToString(", ") { it.name } else "bağlı · yakında") to K.sub
+        !r.on -> "Telsiz kapalı · mesajlar telsiz açılınca gider" to K.dim
+        else -> "Kimse bağlı değil · mesajlar bekler" to K.dim
+    }
+    Row(Modifier.fillMaxWidth().background(K.body).padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(50)).background(if (r.peers.isEmpty()) K.body2 else K.orange), contentAlignment = Alignment.Center) {
+            if (r.peers.size == 1) H(r.peers[0].name.take(1).uppercase(Locale("tr")), 20.sp, K.bg)
+            else Icon(if (r.peers.size > 1) Icons.Rounded.Groups else Icons.Rounded.ChatBubbleOutline, null, tint = if (r.peers.isEmpty()) K.sub else K.bg, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            H(title, 20.sp)
+            androidx.compose.animation.AnimatedContent(sub to col, label = "sub") { (t, c) -> T(t, 13.sp, c, FontWeight.Medium, maxLines = 1) }
+        }
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(if (live) K.orange.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent).clickable(onClick = onLive),
+            contentAlignment = Alignment.Center) {
+            Icon(if (live) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (live) "Canlı yazmayı kapat" else "Canlı yazmayı aç",
+                tint = if (live) K.orange else K.sub, modifier = Modifier.size(22.dp))
         }
     }
 }

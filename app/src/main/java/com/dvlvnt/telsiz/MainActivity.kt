@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.dvlvnt.telsiz
 
 import android.Manifest
@@ -107,23 +108,27 @@ private fun App(act: MainActivity) {
         com.dvlvnt.telsiz.svc.Chat.visible = chatVisible
         if (chatVisible) com.dvlvnt.telsiz.svc.Chat.markSeen()
     }
-    // Klavye açılınca: üst bar yerinde kalır, alt sekmeler gizlenir, içerik klavyenin üstünde biter
+    // Material yapı: alt gezinme çubuğu sistem tuşlarının üstünde durur (kendi kenar boşluğunu alır);
+    // klavye açılınca gizlenir ve içerik klavyenin hemen üstünde biter.
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val ime = WindowInsets.isImeVisible
-    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize().background(K.bg).statusBarsPadding()
-        .then(if (ime) androidx.compose.ui.Modifier.imePadding() else androidx.compose.ui.Modifier.navigationBarsPadding())) {
-    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
-    if (tab == "msg") ChatScreen(s, chat) else RadioScreen(s, problem,
-        onFix = {
-            runCatching {
-                act.startActivity(android.content.Intent(
-                    if (problem == "loc") android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS else android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
-            }
-        },
-        onRetry = { problem = Radio.problem(act); Radio.retryAll() },
-        onSettings = { settings = true }, onPower = ::power)
-    }
-    if (!ime) TabBar(tab, chat.msgs.count { !it.mine && !it.seen }) { act.startTab.value = it }
+    val unread = chat.msgs.count { !it.mine && !it.seen }
+    androidx.compose.material3.Scaffold(
+        containerColor = K.bg,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        bottomBar = { if (!ime) TabBar(tab, unread) { act.startTab.value = it } },
+    ) { pad ->
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad)) {
+            if (tab == "msg") ChatScreen(s, chat) else RadioScreen(s, problem,
+                onFix = {
+                    runCatching {
+                        act.startActivity(android.content.Intent(
+                            if (problem == "loc") android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS else android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                    }
+                },
+                onRetry = { problem = Radio.problem(act); Radio.retryAll() },
+                onSettings = { settings = true }, onPower = ::power)
+        }
     }
     s.pending?.let { p -> PairDialog(p.name, p.code) { Radio.answer(it) } }
     if (settings) SettingsDialog(name, beeps, volKey,

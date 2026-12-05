@@ -60,12 +60,22 @@ fun RadioScreen(s: RadioState, problem: String?, onFix: () -> Unit, onRetry: () 
     val reduce = remember { runCatching { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false) }
     val talker = s.peers.firstOrNull { it.talking }
 
-    Column(Modifier.fillMaxSize().background(K.bg).padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            H("Telsiz", 28.sp, modifier = Modifier.weight(1f))
+    Column(Modifier.fillMaxSize().background(K.bg)) {
+        // üst bar: başlık + kanal durumu, ayarlar, güç
+        Row(Modifier.fillMaxWidth().background(K.body).padding(start = 20.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                H("Telsiz", 22.sp)
+                T(when { !s.on -> "Kapalı"; s.peers.isEmpty() -> "Kanal açık · aranıyor"; else -> "Kanal açık · ${s.peers.size} bağlı" }, 13.sp,
+                    if (s.on && s.peers.isNotEmpty()) K.green else K.sub, FontWeight.Medium)
+            }
             IconBtn(Icons.Rounded.Tune, "Ayarlar", K.sub, onClick = onSettings)
-            IconBtn(Icons.Rounded.PowerSettingsNew, if (s.on) "Telsizi kapat" else "Telsizi aç", if (s.on) K.orange else K.dim, onClick = onPower)
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(if (s.on) K.orange.copy(alpha = 0.18f) else K.body2).clickable(onClick = onPower),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.PowerSettingsNew, if (s.on) "Telsizi kapat" else "Telsizi aç", tint = if (s.on) K.orange else K.dim, modifier = Modifier.size(22.dp))
+            }
         }
+        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp)) {
+        Spacer(Modifier.height(14.dp))
         // ekran
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF0F1412))
@@ -117,6 +127,7 @@ fun RadioScreen(s: RadioState, problem: String?, onFix: () -> Unit, onRetry: () 
             Ptt(s, reduce)
         }
         BottomControls(s)
+        }
     }
 }
 
@@ -304,21 +315,22 @@ private fun BottomControls(s: RadioState) {
     }
 }
 
-/** Alt sekmeler: Telsiz / Mesaj (okunmamış sayısıyla) */
+/** Alt gezinme: Material NavigationBar (sistem tuşlarının üstünde kalır), okunmamış rozetiyle */
 @Composable
 fun TabBar(tab: String, unread: Int, onTab: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(K.body).padding(horizontal = 12.dp, vertical = 6.dp)) {
-        for ((key, label, icon) in listOf(Triple("radio", "Telsiz", Icons.Rounded.SettingsInputAntenna), Triple("msg", "Mesaj", Icons.Rounded.ChatBubble))) {
-            val on = tab == key
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { onTab(key) }.padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Box {
-                    Icon(icon, null, tint = if (on) K.orange else K.sub, modifier = Modifier.size(24.dp))
-                    if (key == "msg" && unread > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-6).dp).clip(RoundedCornerShape(50)).background(K.orange)
-                        .padding(horizontal = 5.dp, vertical = 1.dp)) { T("$unread", 11.sp, K.bg, FontWeight.SemiBold) }
+    NavigationBar(containerColor = K.body, tonalElevation = 0.dp) {
+        val colors = NavigationBarItemDefaults.colors(
+            selectedIconColor = K.bg, selectedTextColor = K.orange, indicatorColor = K.orange,
+            unselectedIconColor = K.sub, unselectedTextColor = K.sub)
+        NavigationBarItem(tab == "radio", { onTab("radio") },
+            icon = { Icon(Icons.Rounded.SettingsInputAntenna, null) },
+            label = { T("Telsiz", 13.sp, if (tab == "radio") K.orange else K.sub, FontWeight.SemiBold) }, colors = colors)
+        NavigationBarItem(tab == "msg", { onTab("msg") },
+            icon = {
+                BadgedBox(badge = { if (unread > 0) Badge(containerColor = K.green, contentColor = K.bg) { T("$unread", 11.sp, K.bg, FontWeight.SemiBold) } }) {
+                    Icon(Icons.Rounded.ChatBubble, null)
                 }
-                T(label, 12.sp, if (on) K.orange else K.sub, FontWeight.SemiBold)
-            }
-        }
+            },
+            label = { T("Mesaj", 13.sp, if (tab == "msg") K.orange else K.sub, FontWeight.SemiBold) }, colors = colors)
     }
 }
