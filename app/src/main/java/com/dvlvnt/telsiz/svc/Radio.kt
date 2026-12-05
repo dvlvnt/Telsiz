@@ -79,10 +79,18 @@ object Radio {
 
     private val opts get() = Strategy.P2P_CLUSTER
 
+    private var advTries = 0
     private fun advertise() {
         client.startAdvertising(myName(app).ifBlank { Build.MODEL }, SERVICE, lifecycle,
             AdvertisingOptions.Builder().setStrategy(opts).build())
-            .addOnFailureListener { if ((it as? com.google.android.gms.common.api.ApiException)?.statusCode != ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING) note("Görünür olunamadı: izinleri kontrol et") }
+            .addOnSuccessListener { advTries = 0 }
+            .addOnFailureListener {
+                val code = (it as? com.google.android.gms.common.api.ApiException)?.statusCode
+                if (code == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING || !state.value.on) return@addOnFailureListener
+                // bazı telefonlarda (Android 10) Bluetooth ilk anda hazır olmuyor: birkaç kez yeniden dene
+                if (advTries++ < 4) main.postDelayed({ if (state.value.on) advertise() }, 2500L * advTries)
+                else if (state.value.peers.isEmpty()) note("Bu telefon görünür olamadı. Bluetooth ve konumu kapatıp aç, sonra telsizi yeniden başlat.")
+            }
     }
 
     private fun discover() {
@@ -115,7 +123,7 @@ object Radio {
             if (r.status.isSuccess) {
                 val n = names[id] ?: "Telsiz"
                 trust(n)
-                update { s -> s.copy(peers = (s.peers.filter { it.id != id } + Peer(id, n)), pending = null) }
+                update { s -> s.copy(peers = (s.peers.filter { it.id != id } + Peer(id, n)), pending = null, note = null) }
                 beep(true); vibrate(60)
                 RadioService.refresh(app)
             }
