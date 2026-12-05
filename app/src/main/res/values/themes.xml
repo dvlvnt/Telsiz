@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg">#16181A</color>
+    <style name="Theme.Telsiz" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+</resources>

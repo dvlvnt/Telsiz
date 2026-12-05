@@ -1,0 +1,64 @@
+name: APK derle
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: İmza anahtarı
+        env:
+          PASS: ${{ secrets.TELSIZ_KS_PASS }}
+        run: |
+          mkdir -p ~/.android
+          cp keystore/debug.keystore ~/.android/debug.keystore
+          if [ -z "$PASS" ]; then
+            echo "::warning::TELSIZ_KS_PASS yok, eski açık anahtarla imzalanıyor"
+            exit 0
+          fi
+          if [ ! -f keystore.enc ]; then
+            # ilk sefer: yeni anahtar üret, şifrele, depoya ekle
+            keytool -genkeypair -keystore "$RUNNER_TEMP/telsiz.jks" -alias telsiz -keyalg RSA -keysize 4096 -validity 36500 \
+              -storepass "$PASS" -keypass "$PASS" -dname "CN=Telsiz, O=dvlvnt, C=BE"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$RUNNER_TEMP/telsiz.jks" -out keystore.enc -pass env:PASS
+            git config user.name "github-actions"; git config user.email "actions@github.com"
+            git add keystore.enc
+            git commit -m "Şifreli imza anahtarı eklendi [skip ci]"
+            git push
+          else
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in keystore.enc -out "$RUNNER_TEMP/telsiz.jks" -pass env:PASS
+          fi
+          echo "TELSIZ_KS=$RUNNER_TEMP/telsiz.jks" >> "$GITHUB_ENV"
+          echo "TELSIZ_KS_PASS=$PASS" >> "$GITHUB_ENV"
+
+      - name: APK derle
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: APK dosyasını hazırla
+        run: cp app/build/outputs/apk/debug/app-debug.apk telsiz.apk
+
+      - name: Release olarak yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Telsiz
+          files: telsiz.apk
+          make_latest: true
