@@ -115,9 +115,7 @@ fun RadioScreen(s: RadioState, problem: String?, onFix: () -> Unit, onRetry: () 
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Ptt(s, reduce)
         }
-        VolumeRow()
-        T(if (s.on) "Basılı tut, telefonu ağzına 10–15 cm yakın tut ve konuş." else "Telsiz kapalı.", 14.sp, K.sub,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 18.dp))
+        BottomControls(s)
     }
 }
 
@@ -236,19 +234,72 @@ fun PairDialog(name: String, code: String, onAnswer: (Boolean) -> Unit) = AlertD
         }
     }, containerColor = K.body2)
 
-/** Gelen sesin yüksekliği: ses tuşları bas-konuş olduğu için burada ayarlanır */
+/**
+ * Alt kontrol satırı: solda ses düğmesi (seviyeyi küçük çubuklarla gösterir).
+ * Dokununca büyük, sürüklenebilir ses paneli açılır; 3 sn dokunulmazsa kendiliğinden kapanır.
+ * İpucu yazısı ilk birkaç konuşmadan sonra gizlenir.
+ */
 @Composable
-private fun VolumeRow() {
+private fun BottomControls(s: RadioState) {
     val ctx = LocalContext.current
     var v by remember { mutableFloatStateOf(Radio.volume(ctx)) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(K.body).padding(horizontal = 14.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (v < 0.01f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, tint = K.sub, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(10.dp))
-        Slider(v, { v = it; Radio.setVolume(ctx, it) }, Modifier.weight(1f),
-            colors = SliderDefaults.colors(thumbColor = K.orange, activeTrackColor = K.orange, inactiveTrackColor = K.line))
-        Spacer(Modifier.width(10.dp))
-        H("${(v * 100).toInt()}", 16.sp, K.text, modifier = Modifier.width(36.dp))
+    var open by remember { mutableStateOf(false) }
+    var touchedAt by remember { mutableLongStateOf(0L) }
+    val prefs = remember { ctx.getSharedPreferences("telsiz", android.content.Context.MODE_PRIVATE) }
+    var talks by remember { mutableIntStateOf(prefs.getInt("talks", 0)) }
+    LaunchedEffect(s.talking) { if (s.talking) { talks++; prefs.edit().putInt("talks", talks).apply() } }
+    LaunchedEffect(open, touchedAt) { if (open) { kotlinx.coroutines.delay(3000); open = false } }
+    fun setV(x: Float) { v = x.coerceIn(0f, 1f); Radio.setVolume(ctx, v); touchedAt = System.currentTimeMillis() }
+
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        androidx.compose.animation.AnimatedVisibility(open,
+            enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp)).background(K.body).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconBtn(Icons.Rounded.Remove, "Sesi kıs", K.text, 44.dp) { setV(v - 1f / 15) }
+                // sürüklenebilir segmentli ses göstergesi
+                androidx.compose.foundation.Canvas(Modifier.weight(1f).height(44.dp).padding(horizontal = 6.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures { o -> setV(o.x / size.width) }
+                    }
+                    .pointerInput(Unit) {
+                        androidx.compose.foundation.gestures.detectHorizontalDragGestures { ch, _ -> setV(ch.position.x / size.width) }
+                    }) {
+                    val n = 15; val gap = 3.dp.toPx(); val w = (size.width - gap * (n - 1)) / n
+                    for (i in 0 until n) {
+                        val lit = v * n > i + 0.01f
+                        val h = size.height * (0.35f + 0.65f * (i + 1) / n)
+                        drawRoundRect(if (lit) (if (i >= 12) K.red else K.orange) else K.line,
+                            Offset(i * (w + gap), size.height - h), androidx.compose.ui.geometry.Size(w, h),
+                            androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+                    }
+                }
+                IconBtn(Icons.Rounded.Add, "Sesi aç", K.text, 44.dp) { setV(v + 1f / 15) }
+                H("${(v * 100).toInt()}", 20.sp, K.text, modifier = Modifier.width(44.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // ses düğmesi: simge + mini seviye
+            Row(Modifier.clip(RoundedCornerShape(24.dp)).background(if (open) K.orange.copy(alpha = 0.18f) else K.body)
+                .clickable { v = Radio.volume(ctx); open = !open; touchedAt = System.currentTimeMillis() }
+                .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(when { v < 0.01f -> Icons.Rounded.VolumeOff; v < 0.5f -> Icons.Rounded.VolumeDown; else -> Icons.Rounded.VolumeUp },
+                    "Ses seviyesi", tint = if (open) K.orange else K.text, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                androidx.compose.foundation.Canvas(Modifier.size(28.dp, 16.dp)) {
+                    val n = 5; val gap = 2.dp.toPx(); val w = (size.width - gap * (n - 1)) / n
+                    for (i in 0 until n) {
+                        val h = size.height * (i + 1) / n
+                        drawRect(if (v * n > i + 0.01f) K.orange else K.line, Offset(i * (w + gap), size.height - h), androidx.compose.ui.geometry.Size(w, h))
+                    }
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            androidx.compose.animation.AnimatedVisibility(talks < 3 || !s.on, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+                T(if (s.on) "Basılı tut ve konuş. Ağzına 10–15 cm yakın tut." else "Telsiz kapalı.", 13.sp, K.sub, lh = 18.sp)
+            }
+        }
     }
 }
 

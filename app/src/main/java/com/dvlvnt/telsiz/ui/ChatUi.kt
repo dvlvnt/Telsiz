@@ -129,13 +129,47 @@ fun ChatScreen(r: RadioState, c: ChatState) {
         }
     }
     viewer?.let { f -> PhotoViewer(Chat.file(f)) { viewer = null } }
-    menu?.let { m ->
-        AlertDialog({ menu = null },
-            confirmButton = { TextButton({ Chat.delete(m.id); menu = null }) { T("Bu telefondan sil", 16.sp, K.red, FontWeight.SemiBold) } },
-            dismissButton = { TextButton({ menu = null }) { T("Vazgeç", 16.sp, K.sub) } },
-            title = { H("Mesaj", 22.sp) },
-            text = { T(SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date(m.ts)) + if (m.mine) " · " + listOf("bekliyor", "ulaştı", "görüldü")[m.status] else "", 15.sp, K.sub) },
+    menu?.let { m -> MsgMenu(m) { menu = null } }
+}
+
+/** Mesaja basılı tutunca: WhatsApp gibi seçenekler */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MsgMenu(m: Msg, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var confirm by remember { mutableStateOf<String?>(null) }
+    ModalBottomSheet(onClose, containerColor = K.body2, dragHandle = { BottomSheetDefaults.DragHandle(color = K.line) }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 24.dp)) {
+            T(SimpleDateFormat("d MMMM, HH:mm", Locale("tr")).format(Date(m.ts)) +
+                if (m.mine && m.kind != "deleted") " · " + listOf("bekliyor", "ulaştı", "görüldü")[m.status] else "",
+                13.sp, K.sub, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (m.kind == "text") MenuItem(Icons.Rounded.ContentCopy, "Kopyala") {
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("mesaj", m.text)); onClose()
+            }
+            if (m.mine && m.kind != "deleted") MenuItem(Icons.Rounded.DeleteSweep, "Herkesten sil", K.red) { confirm = "all" }
+            MenuItem(Icons.Rounded.Delete, "Benden sil", if (m.mine) K.text else K.red) { confirm = "me" }
+        }
+    }
+    confirm?.let { c ->
+        AlertDialog({ confirm = null },
+            confirmButton = { TextButton({ if (c == "all") Chat.deleteForAll(m.id) else Chat.delete(m.id); confirm = null; onClose() }) {
+                T(if (c == "all") "Herkesten sil" else "Benden sil", 16.sp, K.red, FontWeight.SemiBold) } },
+            dismissButton = { TextButton({ confirm = null }) { T("Vazgeç", 16.sp, K.sub) } },
+            title = { H(if (c == "all") "Herkesten silinsin mi?" else "Senden silinsin mi?", 22.sp) },
+            text = { T(if (c == "all") "Mesaj iki telefonda da \"Bu mesaj silindi\" olarak görünecek. Karşı telefon şu an bağlı değilse bağlanınca silinir."
+                else "Mesaj sadece bu telefondan kaldırılır. Karşı tarafta durmaya devam eder.", 15.sp, K.sub, lh = 20.sp) },
             containerColor = K.body2)
+    }
+}
+
+@Composable
+private fun MenuItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, color: androidx.compose.ui.graphics.Color = K.text, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(16.dp))
+        T(label, 16.sp, color, FontWeight.Medium)
     }
 }
 
@@ -147,13 +181,18 @@ private fun Bubble(m: Msg, group: Boolean, player: VoicePlayer, onPhoto: (String
         Column(
             Modifier.widthIn(max = 290.dp)
                 .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (m.mine) 18.dp else 4.dp, bottomEnd = if (m.mine) 4.dp else 18.dp))
-                .background(if (m.mine) K.orange else K.body2)
+                .background(if (m.kind == "deleted") K.body else if (m.mine) K.orange else K.body2)
                 .combinedClickable(onClick = { if (m.kind == "photo") m.file?.let(onPhoto) }, onLongClick = onLong)
                 .padding(if (m.kind == "photo") 4.dp else 12.dp),
         ) {
-            val fg = if (m.mine) K.bg else K.text
+            val fg = if (m.mine && m.kind != "deleted") K.bg else K.text
             if (!m.mine && group) T(m.from, 12.sp, K.orange, FontWeight.SemiBold, modifier = Modifier.padding(horizontal = if (m.kind == "photo") 8.dp else 0.dp))
             when (m.kind) {
+                "deleted" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Block, null, tint = fg.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    T(if (m.mine) "Bu mesajı sildin" else "Bu mesaj silindi", 15.sp, fg.copy(alpha = 0.65f))
+                }
                 "photo" -> Thumb(m.file)
                 "voice" -> VoiceRow(m, player, fg)
                 else -> T(m.text, 16.sp, fg, lh = 22.sp)
@@ -161,7 +200,7 @@ private fun Bubble(m: Msg, group: Boolean, player: VoicePlayer, onPhoto: (String
             Row(Modifier.align(Alignment.End).padding(top = 2.dp, end = if (m.kind == "photo") 8.dp else 0.dp, bottom = if (m.kind == "photo") 4.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 T(time, 11.sp, fg.copy(alpha = 0.65f))
-                if (m.mine) {
+                if (m.mine && m.kind != "deleted") {
                     Spacer(Modifier.width(4.dp))
                     Icon(when (m.status) { 0 -> Icons.Rounded.Schedule; 1 -> Icons.Rounded.Done; else -> Icons.Rounded.DoneAll }, when (m.status) { 0 -> "Bekliyor"; 1 -> "Ulaştı"; else -> "Görüldü" },
                         tint = if (m.status == 2) K.bg else K.bg.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))

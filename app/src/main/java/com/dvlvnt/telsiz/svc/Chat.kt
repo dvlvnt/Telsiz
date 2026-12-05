@@ -131,7 +131,8 @@ object Chat {
 
     fun onPeer(id: String) {
         // menzil dışındayken birikenleri gönder
-        state.value.msgs.filter { it.mine && it.status == 0 }.forEach { deliver(it, listOf(id)) }
+        state.value.msgs.filter { it.mine && it.status == 0 && it.kind != "deleted" }.forEach { deliver(it, listOf(id)) }
+        pendingDeletes().forEach { bytes(listOf(id), "X$it") }
     }
 
     private var lastTyping = 0L
@@ -163,7 +164,20 @@ object Chat {
         runCatching { app.getSystemService(NotificationManager::class.java).cancel(77) }
     }
 
+    /** Benden sil: sadece bu telefondan kaldır */
     fun delete(id: String) { state.value.msgs.firstOrNull { it.id == id }?.file?.let { file(it).delete() }; set { l -> l.filter { it.id != id } } }
+
+    /** Herkesten sil: kendi mesajımı iki tarafta da "silindi" yap. Karşı taraf menzil dışındaysa bağlanınca silinir. */
+    fun deleteForAll(id: String) {
+        val m = state.value.msgs.firstOrNull { it.id == id && it.mine } ?: return
+        m.file?.let { file(it).delete() }
+        set { l -> l.map { if (it.id == id) it.copy(kind = "deleted", text = "", file = null) else it } }
+        val p = pendingDeletes() + id
+        prefs().edit().putStringSet("pdel", p).apply()
+        bytes(peers(), "X$id")
+    }
+    private fun prefs() = app.getSharedPreferences("telsiz", Context.MODE_PRIVATE)
+    private fun pendingDeletes(): Set<String> = prefs().getStringSet("pdel", emptySet()) ?: emptySet()
 
     // ---------- al ----------
     fun onBytes(peer: String, s: String) {
@@ -176,6 +190,12 @@ object Chat {
                 'F' -> runCatching { val o = JSONObject(body); pidMeta[o.getLong("pid")] = o; tryFile(o.getLong("pid"), peer) }
                 'A' -> set { l -> l.map { if (it.id == body && it.mine && it.status < 1) it.copy(status = 1) else it } }
                 'R' -> set { l -> l.map { if (it.id == body && it.mine) it.copy(status = 2) else it } }
+                'X' -> {
+                    state.value.msgs.firstOrNull { it.id == body && !it.mine }?.file?.let { file(it).delete() }
+                    set { l -> l.map { if (it.id == body && !it.mine) it.copy(kind = "deleted", text = "", file = null) else it } }
+                    bytes(listOf(peer), "Z$body")
+                }
+                'Z' -> prefs().edit().putStringSet("pdel", pendingDeletes() - body).apply()
                 'Y' -> state.value = state.value.copy(typing = if (body == "1") state.value.typing + (who to System.currentTimeMillis()) else state.value.typing - who,
                     drafts = if (body == "0") state.value.drafts - who else state.value.drafts)
                 'D' -> state.value = state.value.copy(drafts = if (body.isEmpty()) state.value.drafts - who else state.value.drafts + (who to body),
