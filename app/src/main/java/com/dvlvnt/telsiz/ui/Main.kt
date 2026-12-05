@@ -5,6 +5,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,7 +59,7 @@ fun RadioScreen(s: RadioState, problem: String?, onFix: () -> Unit, onRetry: () 
     val reduce = remember { runCatching { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false) }
     val talker = s.peers.firstOrNull { it.talking }
 
-    Column(Modifier.fillMaxSize().background(K.bg).systemBarsPadding().padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxSize().background(K.bg).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             H("Telsiz", 28.sp, modifier = Modifier.weight(1f))
             IconBtn(Icons.Rounded.Tune, "Ayarlar", K.sub, onClick = onSettings)
@@ -248,5 +249,24 @@ private fun VolumeRow() {
             colors = SliderDefaults.colors(thumbColor = K.orange, activeTrackColor = K.orange, inactiveTrackColor = K.line))
         Spacer(Modifier.width(10.dp))
         H("${(v * 100).toInt()}", 16.sp, K.text, modifier = Modifier.width(36.dp))
+    }
+}
+
+/** Alt sekmeler: Telsiz / Mesaj (okunmamış sayısıyla) */
+@Composable
+fun TabBar(tab: String, unread: Int, onTab: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(K.body).padding(horizontal = 12.dp, vertical = 6.dp)) {
+        for ((key, label, icon) in listOf(Triple("radio", "Telsiz", Icons.Rounded.SettingsInputAntenna), Triple("msg", "Mesaj", Icons.Rounded.ChatBubble))) {
+            val on = tab == key
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { onTab(key) }.padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Box {
+                    Icon(icon, null, tint = if (on) K.orange else K.sub, modifier = Modifier.size(24.dp))
+                    if (key == "msg" && unread > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-6).dp).clip(RoundedCornerShape(50)).background(K.orange)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)) { T("$unread", 11.sp, K.bg, FontWeight.SemiBold) }
+                }
+                T(label, 12.sp, if (on) K.orange else K.sub, FontWeight.SemiBold)
+            }
+        }
     }
 }

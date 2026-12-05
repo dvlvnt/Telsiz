@@ -12,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.core.content.ContextCompat
 import com.dvlvnt.telsiz.svc.Radio
 import com.dvlvnt.telsiz.ui.*
@@ -20,7 +22,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        com.dvlvnt.telsiz.svc.Chat.init(this)
+        if (intent?.getStringExtra("tab") == "msg") startTab.value = "msg"
         setContent { App(this) }
+    }
+
+    val startTab = kotlinx.coroutines.flow.MutableStateFlow("radio")
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getStringExtra("tab") == "msg") startTab.value = "msg"
     }
 
     fun perms(): Array<String> = buildList {
@@ -82,7 +92,24 @@ private fun App(act: MainActivity) {
         }
         owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    RadioScreen(s, problem,
+    val tab by act.startTab.collectAsState()
+    val chat by com.dvlvnt.telsiz.svc.Chat.state.collectAsState()
+    var resumed by remember { mutableStateOf(true) }
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed = true
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) resumed = false
+        }
+        owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    val chatVisible = tab == "msg" && resumed
+    LaunchedEffect(chatVisible, chat.msgs.size) {
+        com.dvlvnt.telsiz.svc.Chat.visible = chatVisible
+        if (chatVisible) com.dvlvnt.telsiz.svc.Chat.markSeen()
+    }
+    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize().background(K.bg).systemBarsPadding()) {
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
+    if (tab == "msg") ChatScreen(s, chat) else RadioScreen(s, problem,
         onFix = {
             runCatching {
                 act.startActivity(android.content.Intent(
@@ -91,6 +118,9 @@ private fun App(act: MainActivity) {
         },
         onRetry = { problem = Radio.problem(act); Radio.retryAll() },
         onSettings = { settings = true }, onPower = ::power)
+    }
+    TabBar(tab, chat.msgs.count { !it.mine && !it.seen }) { act.startTab.value = it }
+    }
     s.pending?.let { p -> PairDialog(p.name, p.code) { Radio.answer(it) } }
     if (settings) SettingsDialog(name, beeps, volKey,
         onName = { Radio.setName(act, it); name = it.trim() },

@@ -42,7 +42,7 @@ object Radio {
     val state = MutableStateFlow(RadioState())
 
     private lateinit var app: Context
-    private lateinit var client: ConnectionsClient
+    internal lateinit var client: ConnectionsClient
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var rec: AudioRecord? = null
     @Volatile private var out: OutputStream? = null
@@ -64,6 +64,7 @@ object Radio {
         if (state.value.on) return
         app = c.applicationContext
         client = Nearby.getConnectionsClient(app)
+        Chat.init(app)
         update { it.copy(on = true) }
         c.startForegroundService(Intent(c, RadioService::class.java))
         advertise(); discover()
@@ -164,6 +165,7 @@ object Radio {
                 update { s -> s.copy(peers = (s.peers.filter { it.id != id } + Peer(id, n)), pending = null, note = null) }
                 beep(true); vibrate(60)
                 RadioService.refresh(app)
+                main.postDelayed({ Chat.onPeer(id) }, 600)
             }
         }
         override fun onDisconnected(id: String) {
@@ -184,16 +186,18 @@ object Radio {
         override fun onPayloadReceived(id: String, p: Payload) {
             when (p.type) {
                 Payload.Type.BYTES -> {
-                    val msg = String(p.asBytes() ?: return)
-                    when (msg) {
+                    val b = p.asBytes() ?: return
+                    when (val msg = String(b)) {
                         "T1" -> { setTalking(id, true); beep(true) }
                         "T0" -> { setTalking(id, false); beep(false) }
+                        else -> Chat.onBytes(id, msg)
                     }
                 }
                 Payload.Type.STREAM -> p.asStream()?.asInputStream()?.let { play(id, it) }
+                Payload.Type.FILE -> Chat.onFile(p)
             }
         }
-        override fun onPayloadTransferUpdate(id: String, u: PayloadTransferUpdate) {}
+        override fun onPayloadTransferUpdate(id: String, u: PayloadTransferUpdate) { Chat.onUpdate(id, u) }
     }
 
     private fun setTalking(id: String, on: Boolean) {
