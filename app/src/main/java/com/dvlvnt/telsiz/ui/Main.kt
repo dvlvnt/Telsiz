@@ -53,7 +53,7 @@ fun NameScreen(initial: String, onDone: (String) -> Unit) {
 }
 
 @Composable
-fun RadioScreen(s: RadioState, onSettings: () -> Unit, onPower: () -> Unit) {
+fun RadioScreen(s: RadioState, problem: String?, onFix: () -> Unit, onRetry: () -> Unit, onSettings: () -> Unit, onPower: () -> Unit) {
     val ctx = LocalContext.current
     val reduce = remember { runCatching { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false) }
     val talker = s.peers.firstOrNull { it.talking }
@@ -96,7 +96,21 @@ fun RadioScreen(s: RadioState, onSettings: () -> Unit, onPower: () -> Unit) {
                 }
             }
         }
-        s.note?.let { Spacer(Modifier.height(8.dp)); T(it, 13.sp, K.red) }
+        if (s.on && (problem != null || s.note != null)) {
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(K.red.copy(alpha = 0.12f)).padding(14.dp)) {
+                T(when (problem) {
+                    "loc" -> "Konum kapalı. Bu telefonda yakındaki telefonları bulmak için konum açık olmalı (konumun kullanılmaz, Android'in kuralı)."
+                    "bt" -> "Bluetooth kapalı. Telsiz için Bluetooth açık olmalı."
+                    else -> s.note ?: ""
+                }, 14.sp, K.text, lh = 19.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (problem != null) Btn(if (problem == "loc") "Konumu aç" else "Bluetooth'u aç", K.orange, K.bg, Modifier.weight(1f), onFix)
+                    Btn("Tekrar dene", K.body2, K.text, Modifier.weight(1f), onRetry)
+                }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Ptt(s, reduce)
         }

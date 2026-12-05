@@ -89,10 +89,37 @@ object Radio {
                 if (code == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING || !state.value.on) return@addOnFailureListener
                 // bazı telefonlarda (Android 10) Bluetooth ilk anda hazır olmuyor: birkaç kez yeniden dene
                 if (advTries++ < 4) main.postDelayed({ if (state.value.on) advertise() }, 2500L * advTries)
-                else if (state.value.peers.isEmpty()) note("Bu telefon görünür olamadı. Bluetooth ve konumu kapatıp aç, sonra telsizi yeniden başlat.")
+                else if (state.value.peers.isEmpty()) note(when (problem(app)) {
+                    "loc" -> "Konum kapalı. Android 10 ve 11'de yakındaki telefonları bulmak için konum açık olmalı."
+                    "bt" -> "Bluetooth kapalı. Bluetooth'u açıp tekrar dene."
+                    else -> "Görünür olunamadı (kod $code). Bluetooth'u kapatıp açıp tekrar dene."
+                })
             }
     }
 
+    /** Telefonda eksik olan ayar: konum kapalı / Bluetooth kapalı (null = sorun yok) */
+    fun problem(c: Context): String? {
+        val bt = runCatching { (c.getSystemService(Context.BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager).adapter?.isEnabled }.getOrNull()
+        if (bt == false) return "bt"
+        if (Build.VERSION.SDK_INT <= 32) {
+            val lm = c.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            val on = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else
+                lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+            if (!on) return "loc"
+        }
+        return null
+    }
+
+    /** Ayar düzeltildikten sonra baştan dene */
+    fun retryAll() {
+        if (!state.value.on) return
+        update { it.copy(note = null) }
+        advTries = 0; discTries = 0
+        runCatching { client.stopAdvertising(); client.stopDiscovery() }
+        advertise(); discover()
+    }
+
+    private var discTries = 0
     private fun discover() {
         update { it.copy(searching = true) }
         client.startDiscovery(SERVICE, object : EndpointDiscoveryCallback() {
@@ -103,7 +130,18 @@ object Radio {
             }
             override fun onEndpointLost(id: String) {}
         }, DiscoveryOptions.Builder().setStrategy(opts).build())
-            .addOnFailureListener { if ((it as? com.google.android.gms.common.api.ApiException)?.statusCode != ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) { update { s -> s.copy(searching = false) }; note("Arama başlatılamadı: Bluetooth ve konum açık mı?") } }
+            .addOnSuccessListener { discTries = 0 }
+            .addOnFailureListener {
+                val code = (it as? com.google.android.gms.common.api.ApiException)?.statusCode
+                if (code == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING || !state.value.on) return@addOnFailureListener
+                if (discTries++ < 4) { main.postDelayed({ if (state.value.on) discover() }, 2500L * discTries); return@addOnFailureListener }
+                update { s -> s.copy(searching = false) }
+                if (state.value.peers.isEmpty()) note(when (problem(app)) {
+                    "loc" -> "Konum kapalı. Android 10 ve 11'de yakındaki telefonları bulmak için konum açık olmalı."
+                    "bt" -> "Bluetooth kapalı. Bluetooth'u açıp tekrar dene."
+                    else -> "Arama başlatılamadı (kod $code). Bluetooth'u kapatıp açıp tekrar dene."
+                })
+            }
     }
 
     /** Yeniden ara (kopan bağlantılar için) */

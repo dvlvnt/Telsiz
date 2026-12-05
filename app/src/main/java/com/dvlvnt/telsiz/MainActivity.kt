@@ -70,7 +70,27 @@ private fun App(act: MainActivity) {
     }
     LaunchedEffect(Unit) { if (!s.on) { if (act.granted()) Radio.start(act) else launcher.launch(act.perms()) } }
 
-    RadioScreen(s, onSettings = { settings = true }, onPower = ::power)
+    // ayarlardan dönünce sorunu yeniden kontrol et ve aramayı baştan başlat
+    var problem by remember { mutableStateOf(Radio.problem(act)) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val was = problem; problem = Radio.problem(act)
+                if (was != null && problem == null) Radio.retryAll()
+            }
+        }
+        owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    RadioScreen(s, problem,
+        onFix = {
+            runCatching {
+                act.startActivity(android.content.Intent(
+                    if (problem == "loc") android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS else android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+            }
+        },
+        onRetry = { problem = Radio.problem(act); Radio.retryAll() },
+        onSettings = { settings = true }, onPower = ::power)
     s.pending?.let { p -> PairDialog(p.name, p.code) { Radio.answer(it) } }
     if (settings) SettingsDialog(name, beeps, volKey,
         onName = { Radio.setName(act, it); name = it.trim() },
