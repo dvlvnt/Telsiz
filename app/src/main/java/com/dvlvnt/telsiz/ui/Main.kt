@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -264,7 +265,7 @@ private fun BottomControls(s: RadioState) {
                         detectTapGestures { o -> setV(o.x / size.width) }
                     }
                     .pointerInput(Unit) {
-                        androidx.compose.foundation.gestures.detectHorizontalDragGestures { ch, _ -> setV(ch.position.x / size.width) }
+                        detectHorizontalDragGestures { ch, _ -> setV(ch.position.x / size.width) }
                     }) {
                     val n = 15; val gap = 3.dp.toPx(); val w = (size.width - gap * (n - 1)) / n
                     for (i in 0 until n) {
