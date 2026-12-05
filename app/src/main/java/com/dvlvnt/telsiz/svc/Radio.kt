@@ -241,9 +241,12 @@ object Radio {
         val os = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]); out = os
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val r = runCatching {
-            AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, min * 2)
+            // VOICE_RECOGNITION: telefonun görüşme filtreleri (yankı/gürültü bastırma) sesi boğuk ve uzak yapıyor; bu kaynak temiz ve yakın
+            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, min * 2).takeIf { it.state == AudioRecord.STATE_INITIALIZED }
+                ?: AudioRecord(MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 2)
         }.getOrNull()
+        gain = 2.5f
         if (r == null || r.state != AudioRecord.STATE_INITIALIZED) { note("Mikrofon açılamadı"); pttUp(); return }
         rec = r
         thread(name = "rec") {
@@ -255,6 +258,7 @@ object Radio {
                 while (rec === r) {
                     val n = r.read(buf, 0, buf.size)
                     if (n > 0) {
+                        boost(buf, n)
                         os.write(buf, 0, n); os.flush()
                         val lv = level(buf, n)
                         main.post { update { it.copy(micLevel = lv) } }
@@ -276,6 +280,44 @@ object Radio {
         val ids = s.peers.map { it.id }
         if (ids.isNotEmpty()) client.sendPayload(ids, Payload.fromBytes("T0".toByteArray()))
         beep(false)
+    }
+
+    /**
+     * Otomatik ses yükseltme: konuşma sesini hedef seviyeye çeker (en çok 8 kat),
+     * sessizlikte gürültüyü büyütmez, yüksek seste yumuşak sınırlayıcıyla cızırtıyı önler.
+     */
+    @Volatile private var gain = 2.5f
+    private fun boost(b: ByteArray, n: Int) {
+        var sum = 0.0; var c = 0; var i = 0
+        while (i + 1 < n) { val v = ((b[i].toInt() and 0xff) or (b[i + 1].toInt() shl 8)).toShort().toInt(); sum += v.toDouble() * v; i += 2; c++ }
+        if (c == 0) return
+        val rms = sqrt(sum / c).toFloat()
+        val target = 5200f
+        gain = if (rms > 250f) gain + ((target / rms).coerceIn(1f, 8f) - gain) * 0.15f   // konuşma: hedefe yaklaş
+               else gain + (2.5f - gain) * 0.05f                                          // sessizlik: yavaşça orta değere dön
+        i = 0
+        while (i + 1 < n) {
+            val v = ((b[i].toInt() and 0xff) or (b[i + 1].toInt() shl 8)).toShort().toInt()
+            var y = v * gain
+            // yumuşak sınırlayıcı
+            val lim = 26000f
+            if (y > lim) y = lim + (32767f - lim) * (1f - Math.exp(-((y - lim) / (32767f - lim)).toDouble()).toFloat())
+            else if (y < -lim) y = -lim - (32767f - lim) * (1f - Math.exp(-((-y - lim) / (32767f - lim)).toDouble()).toFloat())
+            val o = y.toInt().coerceIn(-32768, 32767)
+            b[i] = (o and 0xff).toByte(); b[i + 1] = ((o shr 8) and 0xff).toByte()
+            i += 2
+        }
+    }
+
+    /** Medya ses seviyesi (gelen konuşmalar bu seviyede çalar). Ses tuşları bas-konuş olduğu için uygulamadan ayarlanır. */
+    fun volume(c: Context): Float {
+        val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    }
+    fun setVolume(c: Context, f: Float) {
+        val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        runCatching { am.setStreamVolume(AudioManager.STREAM_MUSIC, (f * max).toInt().coerceIn(0, max), 0) }
     }
 
     private fun level(b: ByteArray, n: Int): Float {

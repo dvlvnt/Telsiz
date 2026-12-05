@@ -114,8 +114,9 @@ fun RadioScreen(s: RadioState, problem: String?, onFix: () -> Unit, onRetry: () 
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Ptt(s, reduce)
         }
-        T(if (s.on) "Basılı tut ve konuş. Ses tuşu da bas-konuş olarak çalışır." else "Telsiz kapalı.", 14.sp, K.sub,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 18.dp))
+        VolumeRow()
+        T(if (s.on) "Basılı tut, telefonu ağzına 10–15 cm yakın tut ve konuş." else "Telsiz kapalı.", 14.sp, K.sub,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 18.dp))
     }
 }
 
@@ -233,3 +234,19 @@ fun PairDialog(name: String, code: String, onAnswer: (Boolean) -> Unit) = AlertD
             H(code, 40.sp, K.orange)
         }
     }, containerColor = K.body2)
+
+/** Gelen sesin yüksekliği: ses tuşları bas-konuş olduğu için burada ayarlanır */
+@Composable
+private fun VolumeRow() {
+    val ctx = LocalContext.current
+    var v by remember { mutableFloatStateOf(Radio.volume(ctx)) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(K.body).padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (v < 0.01f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, tint = K.sub, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Slider(v, { v = it; Radio.setVolume(ctx, it) }, Modifier.weight(1f),
+            colors = SliderDefaults.colors(thumbColor = K.orange, activeTrackColor = K.orange, inactiveTrackColor = K.line))
+        Spacer(Modifier.width(10.dp))
+        H("${(v * 100).toInt()}", 16.sp, K.text, modifier = Modifier.width(36.dp))
+    }
+}
