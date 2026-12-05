@@ -34,12 +34,29 @@ data class Msg(
     val ts: Long,
     val status: Int = 0,
     val seen: Boolean = false,   // gelen mesajı gördük mü
+    val replyTo: String? = null, // alıntılanan mesaj
+    val replyFrom: String = "",
+    val replyText: String = "",
+    val reactions: Map<String, String> = emptyMap(), // kişi -> emoji
+    val edited: Boolean = false,
+    val deliveredAt: Long = 0,
+    val seenAt: Long = 0,
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("from", from).put("mine", mine).put("kind", kind).put("text", text)
         .put("file", file ?: "").put("dur", dur).put("ts", ts).put("status", status).put("seen", seen)
+        .put("replyTo", replyTo ?: "").put("replyFrom", replyFrom).put("replyText", replyText)
+        .put("reactions", JSONObject(reactions as Map<*, *>)).put("edited", edited).put("deliveredAt", deliveredAt).put("seenAt", seenAt)
+    /** Kısa önizleme: alıntı ve bildirimlerde */
+    fun preview() = when (kind) { "photo" -> "Fotoğraf"; "voice" -> "Sesli mesaj · %d:%02d".format(dur / 60000, dur / 1000 % 60); "deleted" -> "Silinen mesaj"; else -> text }
     companion object {
-        fun of(o: JSONObject) = Msg(o.getString("id"), o.optString("from"), o.optBoolean("mine"), o.optString("kind", "text"), o.optString("text"),
-            o.optString("file").ifBlank { null }, o.optInt("dur"), o.optLong("ts"), o.optInt("status"), o.optBoolean("seen"))
+        fun of(o: JSONObject): Msg {
+            val r = o.optJSONObject("reactions")
+            val rx = HashMap<String, String>(); r?.keys()?.forEach { k -> rx[k] = r.optString(k) }
+            return Msg(o.getString("id"), o.optString("from"), o.optBoolean("mine"), o.optString("kind", "text"), o.optString("text"),
+                o.optString("file").ifBlank { null }, o.optInt("dur"), o.optLong("ts"), o.optInt("status"), o.optBoolean("seen"),
+                o.optString("replyTo").ifBlank { null }, o.optString("replyFrom"), o.optString("replyText"), rx, o.optBoolean("edited"),
+                o.optLong("deliveredAt"), o.optLong("seenAt"))
+        }
     }
 }
 
@@ -81,16 +98,24 @@ object Chat {
     }
 
     private fun set(f: (List<Msg>) -> List<Msg>) { state.value = state.value.copy(msgs = f(state.value.msgs)); save() }
-    private fun me() = Radio.myName(app).ifBlank { android.os.Build.MODEL }
+    fun me() = Radio.myName(app).ifBlank { android.os.Build.MODEL }
     private fun peers() = Radio.state.value.peers.map { it.id }
     private fun bytes(ids: List<String>, s: String) { if (ids.isNotEmpty()) runCatching { Radio.client.sendPayload(ids, Payload.fromBytes(s.toByteArray())) } }
 
     val unread get() = state.value.msgs.count { !it.mine && !it.seen }
 
     // ---------- gönder ----------
+    /** Yanıtlanan mesaj (yazma çubuğunun üstünde gösterilir) */
+    val replying = MutableStateFlow<Msg?>(null)
+    private fun withReply(m: Msg): Msg {
+        val r = replying.value ?: return m
+        replying.value = null
+        return m.copy(replyTo = r.id, replyFrom = if (r.mine) me() else r.from, replyText = r.preview().take(120))
+    }
+
     fun sendText(t: String) {
         if (t.isBlank()) return
-        val m = Msg(UUID.randomUUID().toString(), me(), true, "text", t.trim(), ts = System.currentTimeMillis())
+        val m = withReply(Msg(UUID.randomUUID().toString(), me(), true, "text", t.trim(), ts = System.currentTimeMillis()))
         set { it + m }; deliver(m); typing(false); draft("")
     }
 
@@ -107,13 +132,12 @@ object Chat {
             val sc = if (k < 1) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
             f.outputStream().use { sc.compress(Bitmap.CompressFormat.JPEG, 85, it) }
         }.onFailure { return@Thread }
-        val m = Msg(id, me(), true, "photo", file = f.name, ts = System.currentTimeMillis())
-        main.post { set { it + m }; deliver(m) }
+        main.post { val m = withReply(Msg(id, me(), true, "photo", file = f.name, ts = System.currentTimeMillis())); set { it + m }; deliver(m) }
     }.start()
 
     fun sendVoice(f: File, durMs: Int) {
         if (durMs < 600) { f.delete(); return }
-        val m = Msg(f.nameWithoutExtension, me(), true, "voice", file = f.name, dur = durMs, ts = System.currentTimeMillis())
+        val m = withReply(Msg(f.nameWithoutExtension, me(), true, "voice", file = f.name, dur = durMs, ts = System.currentTimeMillis()))
         set { it + m }; deliver(m)
     }
 
@@ -164,6 +188,24 @@ object Chat {
         runCatching { app.getSystemService(NotificationManager::class.java).cancel(77) }
     }
 
+    /** Tepki ver (aynı emojiye tekrar basınca kaldırır) */
+    fun react(id: String, emoji: String) {
+        val m = state.value.msgs.firstOrNull { it.id == id } ?: return
+        val e = if (m.reactions[me()] == emoji) "" else emoji
+        applyReaction(id, me(), e)
+        bytes(peers(), "E" + JSONObject().put("id", id).put("from", me()).put("e", e))
+    }
+    private fun applyReaction(id: String, who: String, e: String) =
+        set { l -> l.map { if (it.id == id) it.copy(reactions = if (e.isEmpty()) it.reactions - who else it.reactions + (who to e)) else it } }
+
+    /** Kendi yazılı mesajını düzenle (15 dk içinde) */
+    fun canEdit(m: Msg) = m.mine && m.kind == "text" && System.currentTimeMillis() - m.ts < 15 * 60_000
+    fun edit(id: String, text: String) {
+        if (text.isBlank()) return
+        set { l -> l.map { if (it.id == id && it.mine) it.copy(text = text.trim(), edited = true) else it } }
+        bytes(peers(), "U" + JSONObject().put("id", id).put("text", text.trim()))
+    }
+
     /** Benden sil: sadece bu telefondan kaldır */
     fun delete(id: String) { state.value.msgs.firstOrNull { it.id == id }?.file?.let { file(it).delete() }; set { l -> l.filter { it.id != id } } }
 
@@ -188,8 +230,11 @@ object Chat {
             when (s[0]) {
                 'M' -> runCatching { received(Msg.of(JSONObject(body)), peer) }
                 'F' -> runCatching { val o = JSONObject(body); pidMeta[o.getLong("pid")] = o; tryFile(o.getLong("pid"), peer) }
-                'A' -> set { l -> l.map { if (it.id == body && it.mine && it.status < 1) it.copy(status = 1) else it } }
-                'R' -> set { l -> l.map { if (it.id == body && it.mine) it.copy(status = 2) else it } }
+                'A' -> set { l -> l.map { if (it.id == body && it.mine && it.status < 1) it.copy(status = 1, deliveredAt = System.currentTimeMillis()) else it } }
+                'R' -> set { l -> l.map { if (it.id == body && it.mine && it.status < 2) it.copy(status = 2, seenAt = System.currentTimeMillis(), deliveredAt = if (it.deliveredAt == 0L) System.currentTimeMillis() else it.deliveredAt) else it } }
+                'E' -> runCatching { val o = JSONObject(body); applyReaction(o.getString("id"), o.getString("from"), o.optString("e")) }
+                'U' -> runCatching { val o = JSONObject(body); val id = o.getString("id")
+                    set { l -> l.map { if (it.id == id && !it.mine) it.copy(text = o.getString("text"), edited = true) else it } } }
                 'X' -> {
                     state.value.msgs.firstOrNull { it.id == body && !it.mine }?.file?.let { file(it).delete() }
                     set { l -> l.map { if (it.id == body && !it.mine) it.copy(kind = "deleted", text = "", file = null) else it } }
@@ -235,7 +280,7 @@ object Chat {
     private fun received(m: Msg, peer: String) {
         bytes(listOf(peer), "A" + m.id)
         if (state.value.msgs.any { it.id == m.id }) return
-        val msg = m.copy(mine = false, status = 1, seen = visible)
+        val msg = m.copy(mine = false, status = 1, seen = visible, reactions = emptyMap())
         set { (it + msg).sortedBy { x -> x.ts } }
         state.value = state.value.copy(typing = state.value.typing - m.from, drafts = state.value.drafts - m.from)
         if (visible) bytes(listOf(peer), "R" + m.id) else notify(msg)
@@ -245,7 +290,7 @@ object Chat {
         val n = NotificationCompat.Builder(app, "msg")
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(m.from)
-            .setContentText(when (m.kind) { "photo" -> "Fotoğraf"; "voice" -> "Sesli mesaj"; else -> m.text })
+            .setContentText(m.preview())
             .setAutoCancel(true).setColor(0xFFFF6A13.toInt())
             .setContentIntent(PendingIntent.getActivity(app, 5, Intent(app, MainActivity::class.java).putExtra("tab", "msg"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build()
